@@ -57,18 +57,67 @@ async function ocrImage(file: File, onProgress?: (p: number) => void): Promise<s
   return String(data?.text ?? "")
 }
 
-type ParsedLine = { raw_label: string; raw_ref: string | null; raw_qty: number | null }
+type ParsedLine = { raw_label: string; raw_ref: string | null; raw_qty: number | null; raw_pack: number | null }
+type ParsedInvoice = { supplier: string; delivery_date: string | null; invoice_number: string | null; lines: ParsedLine[] }
+
+function matchKnownSupplier(text: string, suppliers: string[]): string {
+  const up = text.toUpperCase()
+  for (const s of suppliers) if (s && up.includes(s.toUpperCase())) return s
+  return ""
+}
+
+// ── Relais d'Or (groupe Pomona) ──────────────────────────────────────────────
+// unpdf returns the invoice as a single line where the quantity column and the
+// reference/designation column are two separate blocks, each in row order — so
+// we read each column and zip them by index.
+const RDOR_UNITS = "BTE|CRT|KG|BID|BOU|PCE|CAI|CAR|COL|SAC|POC|PQT|BAC|UN|LOT|FUT|PLT"
+function parseRelaisDor(text: string, suppliers: string[]): ParsedInvoice {
+  const head = text.split(/CONDITIONS\s+GENERALES\s+DE\s+VENTE/i)[0] || text
+
+  const qtyRe = new RegExp(`(\\d+(?:,\\d{1,3})?)\\s+(${RDOR_UNITS})\\b`, "g")
+  const qtys: { qty: number | null; unitCode: string }[] = []
+  let m: RegExpExecArray | null
+  while ((m = qtyRe.exec(head))) qtys.push({ qty: parseNum(m[1]), unitCode: m[2] })
+
+  const refRe = /\b(\d{6})\b[ ]+([^]*?)(?=\b\d{6}\b|\d+,\d{2}TOTAL|TOTAL\s*H\.T|$)/g
+  const items: { ref: string; label: string }[] = []
+  while ((m = refRe.exec(head))) {
+    const label = m[2].replace(/\s+/g, " ").trim()
+    if (label && /[A-Za-zÀ-ÿ]/.test(label)) items.push({ ref: m[1], label })
+  }
+
+  const lines: ParsedLine[] = items.map((it, i) => {
+    const q = qtys[i]
+    const packM = it.label.match(/x\s*(\d{1,4})\b/i)
+    return {
+      raw_label: it.label,
+      raw_ref: it.ref,
+      raw_qty: q ? q.qty : null,
+      raw_pack: packM ? Number(packM[1]) : null,
+    }
+  })
+
+  let delivery_date: string | null = null
+  const dm = text.match(/Date:\s*(\d{2})\/(\d{2})\/(\d{2,4})/i)
+  if (dm) { let y = dm[3]; if (y.length === 2) y = "20" + y; delivery_date = `${y}-${dm[2]}-${dm[1]}` }
+  const im = text.match(/FACTURE\s*N°\s*(\d+)/i)
+
+  return {
+    supplier: matchKnownSupplier(text, suppliers) || "RELAIS D'OR",
+    delivery_date,
+    invoice_number: im ? im[1] : null,
+    lines,
+  }
+}
 
 // Best-effort extraction of a delivery note / invoice from its raw text.
 // Supplier layouts vary a lot, so this gives a starting point the user then
 // corrects — associations are remembered at validation for next time.
-function parseInvoice(text: string, suppliers: string[]) {
-  const up = text.toUpperCase()
+function parseInvoice(text: string, suppliers: string[]): ParsedInvoice {
+  // Supplier-specific parsers first (far more accurate than the generic one).
+  if (/RELAIS\s*D[''`]?OR/i.test(text)) return parseRelaisDor(text, suppliers)
 
-  let supplier = ""
-  for (const s of suppliers) {
-    if (s && up.includes(s.toUpperCase())) { supplier = s; break }
-  }
+  const supplier = matchKnownSupplier(text, suppliers)
 
   let delivery_date: string | null = null
   const dm = text.match(/(\d{2})[/.\- ](\d{2})[/.\- ](\d{2,4})/)
@@ -95,6 +144,7 @@ function parseInvoice(text: string, suppliers: string[]) {
       raw_label: l,
       raw_ref: refM ? refM[0] : null,
       raw_qty: qtyM ? parseNum(qtyM[0]) : null,
+      raw_pack: null,
     })
   }
   return { supplier, delivery_date, invoice_number, lines }
@@ -211,10 +261,14 @@ export default function ReceptionPage() {
       const created: DeliveryLine[] = []
       for (const ln of parsed.lines) {
         const product_id = ln.raw_ref && refs[ln.raw_ref] ? refs[ln.raw_ref] : undefined
+        // Reçu (unité) = colis × colisage when both are known.
+        const qty = ln.raw_qty != null ? (ln.raw_pack ? ln.raw_qty * ln.raw_pack : ln.raw_qty) : undefined
         const l = await deliveriesRepo.addLine(d.id, {
           raw_label: ln.raw_label,
           raw_ref: ln.raw_ref ?? undefined,
           raw_qty: ln.raw_qty ?? undefined,
+          raw_pack: ln.raw_pack ?? undefined,
+          qty,
           product_id,
         })
         created.push(l)
@@ -224,7 +278,8 @@ export default function ReceptionPage() {
       setSelected(d)
       setLines(created)
       const matched = created.filter(l => l.product_id).length
-      window.alert(`PDF importé : ${created.length} ligne(s) détectée(s), ${matched} associée(s) automatiquement.\nVérifiez les produits, colis et colisage avant de valider.`)
+      const kind = isImage ? "Photo importée" : "PDF importé"
+      window.alert(`${kind} : ${created.length} ligne(s) détectée(s), ${matched} associée(s) automatiquement.\nVérifiez les produits, colis et colisage avant de valider.`)
     } catch (e: any) {
       console.error(e)
       window.alert(`Import impossible : ${e?.message ?? e}`)
