@@ -31,12 +31,13 @@ type GroupBy = "zone" | "supplier"
 
 export default function CadencierPage() {
   const { siteId: SITE_ID } = useSite()
-  const { role } = useAuth()
+  const { role, user } = useAuth()
   // Management (add/edit/reorder/sub-pages) : editors + manager.
-  // Delete & stock targets : editors only. Counting : editors + manager + staff.
+  // Delete : editors only. Counting : editors + manager + staff.
+  // Stock targets : editors, plus any individually-granted user.
   const canManage = canManageRole(role)
   const canDelete = canDeleteRole(role)
-  const canEditTarget = canEditTargetsRole(role)
+  const canEditTarget = canEditTargetsRole(role, user?.email)
   const canCount = canEditRole(role) || role === "manager" || role === "staff"
   const [products, setProducts] = useState<Product[]>([])
   const [loading, setLoading] = useState(true)

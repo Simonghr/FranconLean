@@ -26,8 +26,8 @@ interface Row {
 
 export default function CommandesPage() {
   const { siteId: SITE_ID } = useSite()
-  const { role } = useAuth()
-  const canEditTarget = canEditTargetsRole(role)
+  const { role, user } = useAuth()
+  const canEditTarget = canEditTargetsRole(role, user?.email)
   const [products, setProducts] = useState<Product[]>([])
   const [counts, setCounts] = useState<Record<string, number>>({})
   const [hasCount, setHasCount] = useState(true)

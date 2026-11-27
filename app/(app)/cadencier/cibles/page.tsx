@@ -18,8 +18,8 @@ function parseNum(v: string): number | null {
 
 export default function CiblesPage() {
   const { siteId: SITE_ID } = useSite()
-  const { role } = useAuth()
-  const canEdit = canEditTargetsRole(role)
+  const { role, user } = useAuth()
+  const canEdit = canEditTargetsRole(role, user?.email)
   const [products, setProducts] = useState<Product[]>([])
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState("")

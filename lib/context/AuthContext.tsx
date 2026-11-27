@@ -2,7 +2,7 @@
 import { createContext, useContext, useEffect, useState } from "react"
 import type { User, SupabaseClient } from "@supabase/supabase-js"
 import { createClient } from "@/lib/supabase/client"
-import { setCurrentRole } from "@/lib/permissions"
+import { setCurrentRole, setCurrentEmail } from "@/lib/permissions"
 import type { UserRole } from "@/lib/types"
 
 async function ensureProfile(supabase: SupabaseClient, user: User) {
@@ -48,6 +48,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   // Keep the write-permission gate in sync with the effective role.
   useEffect(() => { setCurrentRole(effective) }, [effective])
+  // Keep the per-user target-editor grant in sync with the signed-in email.
+  useEffect(() => { setCurrentEmail(user?.email ?? null) }, [user])
 
   const setViewRole = (r: UserRole | null) => {
     setViewRoleState(r)
